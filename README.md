@@ -65,16 +65,19 @@ Quick commands:
 
 ```bash
 # Create tables directly with SDK (idempotent)
-npm run db:setup:social:local
+npm run db:migrate:table:local
 
 # Create separate table set dynamically by namespace
-npx tsx --env-file=.env.local scripts/create-social-tables.ts --namespace=client-acme
+npx tsx --env-file=.env.local scripts/migrate-tables.ts --namespace=client-acme
 
 # Create stage-based table set dynamically
-npx tsx --env-file=.env.local scripts/create-social-tables.ts --stage=staging
+npx tsx --env-file=.env.local scripts/migrate-tables.ts --stage=staging
 
-# Seed sample data
-npm run seed:social:local
+# Drop all resolved social tables (dangerous)
+npx tsx --env-file=.env.local scripts/drop-tables.ts --yes
+
+# Drop only selected table(s)
+npx tsx --env-file=.env.local scripts/drop-tables.ts --only=socialPosts --yes
 ```
 
 Dynamic naming rules:

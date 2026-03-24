@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateRequest } from "@/lib/auth-verify";
-import { getSocialProfile, createOrUpdateProfile, SocialProfile } from "@/lib/dynamodb";
+import type { SocialProfile } from "@/lib/dynamodb";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,12 +10,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const profile = await getSocialProfile(auth.userId);
+    const { getSocialProfile } = await import("@/lib/dynamodb");
+
+    const profile = await getSocialProfile(auth.userId, auth.tenantId);
 
     if (!profile) {
       // Return empty profile for new users
       return NextResponse.json(
         {
+          tenantId: auth.tenantId,
           userId: auth.userId,
           email: auth.email,
           displayName: "",
@@ -46,6 +49,8 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const { createOrUpdateProfile } = await import("@/lib/dynamodb");
+
     const body = await req.json();
     const { displayName, bio, avatar } = body;
 
@@ -54,6 +59,7 @@ export async function PUT(req: NextRequest) {
     }
 
     const profile: SocialProfile = {
+      tenantId: auth.tenantId,
       userId: auth.userId,
       email: auth.email,
       displayName,

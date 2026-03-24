@@ -2,13 +2,30 @@
 
 import { useEffect, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
-import { SocialProfile } from "@/lib/dynamodb";
+import type { SocialProfile } from "@/lib/dynamodb";
 import { getUserProfile } from "@/lib/api-client";
 import Dashboard from "@/components/dashboard";
 import LoginForm from "@/components/login-form";
 import { configureAmplify } from "@/lib/amplify";
 
 const amplifySetup = configureAmplify();
+const SESSION_BOOTSTRAP_TIMEOUT_MS = 10000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
 
 export default function Home() {
   const [loading, setLoading] = useState(true);
@@ -27,7 +44,11 @@ export default function Home() {
     const loadSession = async () => {
       setLoading(true);
       try {
-        const user = await getCurrentUser();
+        const user = await withTimeout(
+          getCurrentUser(),
+          SESSION_BOOTSTRAP_TIMEOUT_MS,
+          `Session bootstrap timeout after ${SESSION_BOOTSTRAP_TIMEOUT_MS}ms`
+        );
         if (cancelled) return;
 
         const userEmail = user.signInDetails?.loginId ?? user.username ?? "";
@@ -70,6 +91,9 @@ export default function Home() {
     return <LoginForm onLoginSuccess={(userEmail) => {
       setEmail(userEmail);
       setIsAuthenticated(true);
+      void getUserProfile()
+        .then((userProfile) => setProfile(userProfile))
+        .catch((error) => console.error("Failed to load profile after login:", error));
     }} />;
   }
 
