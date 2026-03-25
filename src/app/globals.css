@@ -27,25 +27,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: 224 31% 9%;
-    --foreground: 210 40% 98%;
-    --card: 224 31% 12%;
-    --card-foreground: 210 40% 98%;
-    --popover: 224 31% 12%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 239 84% 70%;
+    /* Force light theme even when system prefers dark. */
+    --background: 248 50% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 239 84% 67%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 217 32% 17%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217 32% 17%;
-    --muted-foreground: 215 20% 65%;
-    --accent: 217 32% 17%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217 32% 20%;
-    --input: 217 32% 20%;
-    --ring: 239 84% 70%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 8% 46%;
+    --accent: 243 95% 94%;
+    --accent-foreground: 239 84% 24%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 239 84% 67%;
   }
 }
 

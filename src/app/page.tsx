@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import Dashboard from "@/components/dashboard/index";
 import LoginForm from "@/components/login-form";
+import { CustomAdminShell } from "@/components/custom-admin-shell";
 import { configureAmplify } from "@/lib/amplify";
 
 const amplifySetup = configureAmplify();
@@ -87,7 +88,9 @@ export default function Home() {
 
   return (
     <main>
-      <Dashboard email={email || ""} />
+      <CustomAdminShell email={email || ""}>
+        <Dashboard />
+      </CustomAdminShell>
     </main>
   );
 }
