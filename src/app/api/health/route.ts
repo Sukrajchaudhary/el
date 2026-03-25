@@ -1,17 +1,11 @@
 import { NextResponse } from "next/server";
-import { getOAuthSetupStatus } from "@/lib/oauth/validate-config";
 
 export async function GET() {
-  const oauthStatus = getOAuthSetupStatus();
-  
   return NextResponse.json(
     {
       ok: true,
       now: new Date().toISOString(),
-      oauth: {
-        platforms: oauthStatus,
-        allConfigured: Object.values(oauthStatus).every((s) => s.configured),
-      },
+      service: "todo-api",
     },
     { status: 200 }
   );

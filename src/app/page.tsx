@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
-import type { SocialProfile } from "@/lib/data/model-types";
-import { getUserProfile } from "@/lib/api-client";
-import Dashboard from "@/components/dashboard";
+import Dashboard from "@/components/dashboard/index";
 import LoginForm from "@/components/login-form";
 import { configureAmplify } from "@/lib/amplify";
 
@@ -30,7 +28,6 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
 export default function Home() {
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState<string | null>(null);
-  const [profile, setProfile] = useState<SocialProfile | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   useEffect(() => {
@@ -54,16 +51,6 @@ export default function Home() {
         const userEmail = user.signInDetails?.loginId ?? user.username ?? "";
         setEmail(userEmail);
         setIsAuthenticated(true);
-
-        // Load user profile
-        try {
-          const userProfile = await getUserProfile();
-          if (!cancelled) {
-            setProfile(userProfile);
-          }
-        } catch (error) {
-          console.error("Failed to load profile:", error);
-        }
       } catch {
         if (cancelled) return;
         setEmail(null);
@@ -88,22 +75,19 @@ export default function Home() {
   }
 
   if (!isAuthenticated) {
-    return <LoginForm onLoginSuccess={(userEmail) => {
-      setEmail(userEmail);
-      setIsAuthenticated(true);
-      void getUserProfile()
-        .then((userProfile) => setProfile(userProfile))
-        .catch((error) => console.error("Failed to load profile after login:", error));
-    }} />;
+    return (
+      <LoginForm
+        onLoginSuccess={(userEmail) => {
+          setEmail(userEmail);
+          setIsAuthenticated(true);
+        }}
+      />
+    );
   }
 
   return (
     <main>
-      <Dashboard 
-        email={email || ""} 
-        profile={profile}
-        onProfileUpdate={setProfile}
-      />
+      <Dashboard email={email || ""} />
     </main>
   );
 }
