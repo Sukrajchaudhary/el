@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { validateRequest } from "@/lib/auth-verify";
-import type { SocialAccount, SocialPlatform } from "@/lib/dynamodb";
+import type { SocialAccount, SocialPlatform } from "@/lib/data/model-types";
 import { v4 as uuidv4 } from "uuid";
-import { buildAccountSK, buildUserPK } from "@/lib/dynamodb/accounts";
+import { jsonError, withAuthenticatedDataAuth } from "@/lib/api/with-social-data-auth";
+import { decryptToken, revokeOAuthAccess } from "@/lib/oauth";
+import {
+  buildAccountSK,
+  buildUserPK,
+  createSocialAccountRecord,
+  disconnectSocialAccountRecord,
+  getSocialAccountById,
+  getSocialAccountsByUser,
+} from "@/lib/data/social-account-repository";
+import { createSocialAuditLogRecord } from "@/lib/data/social-audit-log";
 
-const ALLOWED_PLATFORMS: SocialPlatform[] = ["facebook", "instagram", "linkedin", "x", "tiktok", "youtube"];
+const ALLOWED_PLATFORMS: SocialPlatform[] = ["facebook"];
 
 function isSocialPlatform(value: unknown): value is SocialPlatform {
   return typeof value === "string" && ALLOWED_PLATFORMS.includes(value as SocialPlatform);
@@ -12,148 +21,126 @@ function isSocialPlatform(value: unknown): value is SocialPlatform {
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateRequest(req.headers.get("authorization") || "");
+    return await withAuthenticatedDataAuth(req, async (auth) => {
+      const requestedUserId = req.nextUrl.searchParams.get("userId");
+      const userId = requestedUserId || auth.userId;
 
-    if (!auth.valid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+      if (!auth.isAdmin && userId !== auth.userId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
 
-    const { getSocialAccountsByUser } = await import("@/lib/dynamodb");
-
-    const requestedUserId = req.nextUrl.searchParams.get("userId");
-    const userId = requestedUserId || auth.userId;
-
-    if (!auth.isAdmin && userId !== auth.userId) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const accounts = await getSocialAccountsByUser(userId, auth.tenantId);
-    return NextResponse.json({ accounts }, { status: 200 });
+      const accounts = await getSocialAccountsByUser(userId, auth.tenantId);
+      return NextResponse.json({ accounts }, { status: 200 });
+    });
   } catch (error) {
-    console.error("[API] Get accounts error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return jsonError(error, "Internal server error");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await validateRequest(req.headers.get("authorization") || "");
+    return await withAuthenticatedDataAuth(req, async (auth) => {
+      const body = await req.json();
+      const { platform, platformAccountId, accountName, accessTokenEncrypted, refreshTokenEncrypted, tokenExpiresAt, scopes } = body;
 
-    if (!auth.valid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+      if (!isSocialPlatform(platform)) {
+        return NextResponse.json({ error: "platform is invalid" }, { status: 400 });
+      }
 
-    const { createSocialAccount, createAuditLog } = await import("@/lib/dynamodb");
+      if (!platformAccountId || typeof platformAccountId !== "string") {
+        return NextResponse.json({ error: "platformAccountId is required" }, { status: 400 });
+      }
 
-    const body = await req.json();
-    const { platform, platformAccountId, accountName, accessTokenEncrypted, refreshTokenEncrypted, tokenExpiresAt, scopes } = body;
+      if (!accountName || typeof accountName !== "string") {
+        return NextResponse.json({ error: "accountName is required" }, { status: 400 });
+      }
 
-    if (!isSocialPlatform(platform)) {
-      return NextResponse.json({ error: "platform is invalid" }, { status: 400 });
-    }
+      if (!accessTokenEncrypted || typeof accessTokenEncrypted !== "string") {
+        return NextResponse.json({ error: "accessTokenEncrypted is required" }, { status: 400 });
+      }
 
-    if (!platformAccountId || typeof platformAccountId !== "string") {
-      return NextResponse.json({ error: "platformAccountId is required" }, { status: 400 });
-    }
+      const now = new Date().toISOString();
+      const account: SocialAccount = {
+        PK: buildUserPK(auth.userId),
+        SK: buildAccountSK(platform, platformAccountId.trim()),
+        tenantId: auth.tenantId,
+        accountId: uuidv4(),
+        userId: auth.userId,
+        platform,
+        platformAccountId: platformAccountId.trim(),
+        accountName: accountName.trim(),
+        scopes: Array.isArray(scopes) ? scopes.filter((item): item is string => typeof item === "string") : undefined,
+        accessTokenEncrypted: accessTokenEncrypted.trim(),
+        refreshTokenEncrypted: typeof refreshTokenEncrypted === "string" ? refreshTokenEncrypted.trim() : undefined,
+        tokenType: "Bearer",
+        tokenExpiresAt: typeof tokenExpiresAt === "string" ? tokenExpiresAt : undefined,
+        tokenStatus: "active",
+        isConnected: true,
+        lastRefreshedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
 
-    if (!accountName || typeof accountName !== "string") {
-      return NextResponse.json({ error: "accountName is required" }, { status: 400 });
-    }
+      const created = await createSocialAccountRecord(account);
 
-    if (!accessTokenEncrypted || typeof accessTokenEncrypted !== "string") {
-      return NextResponse.json({ error: "accessTokenEncrypted is required" }, { status: 400 });
-    }
+      await createSocialAuditLogRecord({
+        eventId: uuidv4(),
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: "social.account.create",
+        resourceType: "account",
+        resourceId: created.accountId,
+        metadata: { platform: created.platform },
+        createdAt: now,
+      });
 
-    const now = new Date().toISOString();
-    const account: SocialAccount = {
-      PK: buildUserPK(auth.userId),
-      SK: buildAccountSK(platform, platformAccountId.trim()),
-      tenantId: auth.tenantId,
-      accountId: uuidv4(),
-      userId: auth.userId,
-      platform,
-      platformAccountId: platformAccountId.trim(),
-      accountName: accountName.trim(),
-      scopes: Array.isArray(scopes) ? scopes.filter((item): item is string => typeof item === "string") : undefined,
-      accessTokenEncrypted: accessTokenEncrypted.trim(),
-      refreshTokenEncrypted: typeof refreshTokenEncrypted === "string" ? refreshTokenEncrypted.trim() : undefined,
-      tokenType: "Bearer",
-      tokenExpiresAt: typeof tokenExpiresAt === "string" ? tokenExpiresAt : undefined,
-      tokenStatus: "active",
-      isConnected: true,
-      lastRefreshedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const created = await createSocialAccount(account);
-
-    await createAuditLog({
-      eventId: uuidv4(),
-      tenantId: auth.tenantId,
-      actorUserId: auth.userId,
-      action: "social.account.create",
-      resourceType: "account",
-      resourceId: created.accountId,
-      metadata: { platform: created.platform },
-      createdAt: now,
+      return NextResponse.json(created, { status: 201 });
     });
-
-    return NextResponse.json(created, { status: 201 });
   } catch (error) {
-    console.error("[API] Create account error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return jsonError(error, "Internal server error");
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
-    const auth = await validateRequest(req.headers.get("authorization") || "");
+    return await withAuthenticatedDataAuth(req, async (auth) => {
+      const accountId = req.nextUrl.searchParams.get("accountId");
+      if (!accountId) {
+        return NextResponse.json({ error: "accountId is required" }, { status: 400 });
+      }
 
-    if (!auth.valid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+      const existing = await getSocialAccountById(accountId, auth.tenantId);
+      if (!existing) {
+        return NextResponse.json({ error: "Account not found" }, { status: 404 });
+      }
 
-    const { disconnectSocialAccount, getSocialAccountById, createAuditLog } = await import("@/lib/dynamodb");
-    const { decryptToken, revokeOAuthAccess } = await import("@/lib/social");
+      try {
+        const accessToken = await decryptToken(existing.accessTokenEncrypted);
+        await revokeOAuthAccess(existing.platform, accessToken);
+      } catch (revokeError) {
+        console.warn("[API] Token revoke warning:", revokeError);
+      }
 
-    const accountId = req.nextUrl.searchParams.get("accountId");
-    if (!accountId) {
-      return NextResponse.json({ error: "accountId is required" }, { status: 400 });
-    }
+      const updated = await disconnectSocialAccountRecord(accountId, auth.tenantId, new Date().toISOString());
 
-    const existing = await getSocialAccountById(accountId, auth.tenantId);
-    if (!existing) {
-      return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    }
+      if (!updated) {
+        return NextResponse.json({ error: "Account not found" }, { status: 404 });
+      }
 
-    try {
-      const accessToken = await decryptToken(existing.accessTokenEncrypted);
-      await revokeOAuthAccess(existing.platform, accessToken);
-    } catch (revokeError) {
-      console.warn("[API] Token revoke warning:", revokeError);
-    }
+      await createSocialAuditLogRecord({
+        eventId: uuidv4(),
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: "social.account.disconnect",
+        resourceType: "account",
+        resourceId: updated.accountId,
+        metadata: { platform: updated.platform },
+        createdAt: new Date().toISOString(),
+      });
 
-    const updated = await disconnectSocialAccount(accountId, auth.tenantId, new Date().toISOString());
-
-    if (!updated) {
-      return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    }
-
-    await createAuditLog({
-      eventId: uuidv4(),
-      tenantId: auth.tenantId,
-      actorUserId: auth.userId,
-      action: "social.account.disconnect",
-      resourceType: "account",
-      resourceId: updated.accountId,
-      metadata: { platform: updated.platform },
-      createdAt: new Date().toISOString(),
+      return NextResponse.json(updated, { status: 200 });
     });
-
-    return NextResponse.json(updated, { status: 200 });
   } catch (error) {
-    console.error("[API] Disconnect account error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return jsonError(error, "Internal server error");
   }
 }

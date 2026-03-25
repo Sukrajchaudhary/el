@@ -7,6 +7,38 @@ const jwksUrl = `${issuer}/.well-known/jwks.json`;
 const JWT_VERIFY_TIMEOUT_MS = 10000;
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
+function getAllowedClientIds(): string[] {
+  const primary = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_CLIENT_ID || "";
+  const extra = process.env.COGNITO_ALLOWED_CLIENT_IDS || "";
+
+  return Array.from(
+    new Set(
+      [primary, ...extra.split(",")]
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0)
+    )
+  );
+}
+
+function isAllowedClient(payload: VerifiedToken): boolean {
+  const allowed = getAllowedClientIds();
+  // In production, require at least one allowed client id to avoid accepting any app client in the pool.
+  if (allowed.length === 0) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(
+        "[Auth] No allowed Cognito client IDs configured. Set NEXT_PUBLIC_COGNITO_USER_POOL_CLIENT_ID and/or COGNITO_ALLOWED_CLIENT_IDS."
+      );
+      return false;
+    }
+    // Keep development fallback behavior to avoid local lockouts.
+    return true;
+  }
+
+  const aud = readStringClaim(payload.aud);
+  const clientId = readStringClaim(payload.client_id);
+  return (aud.length > 0 && allowed.includes(aud)) || (clientId.length > 0 && allowed.includes(clientId));
+}
+
 function getJwks() {
   if (!jwks) {
     jwks = createRemoteJWKSet(new URL(jwksUrl), {
@@ -169,6 +201,8 @@ export async function validateRequest(
   | { valid: false }
   | {
       valid: true;
+      /** Raw Cognito JWT from the Authorization header (use as AppSync userPool auth token). */
+      jwt: string;
       userId: string;
       email: string;
       tenantId: string;
@@ -185,6 +219,10 @@ export async function validateRequest(
   try {
     const payload = await verifyToken(token);
     if (!payload) {
+      return { valid: false };
+    }
+
+    if (!isAllowedClient(payload)) {
       return { valid: false };
     }
 
@@ -213,6 +251,7 @@ export async function validateRequest(
 
     return {
       valid: true,
+      jwt: token,
       userId,
       email: emailFromToken,
       tenantId,

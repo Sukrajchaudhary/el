@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Amplify Gen 2 backend (resolved by ampx; .ts import suffix required at runtime)
+    "amplify/**",
   ]),
 ]);
 

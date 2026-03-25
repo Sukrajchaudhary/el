@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
-import type { SocialProfile } from "@/lib/dynamodb";
+import type { SocialProfile } from "@/lib/data/model-types";
 import { getUserProfile } from "@/lib/api-client";
 import Dashboard from "@/components/dashboard";
 import LoginForm from "@/components/login-form";

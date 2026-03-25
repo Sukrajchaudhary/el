@@ -4,7 +4,7 @@
  */
 
 import { SUPPORTED_SOCIAL_PLATFORMS } from "./platforms";
-import type { SocialPlatform } from "@/lib/Schema";
+import type { SocialPlatform } from "@/lib/data/model-types";
 import { getPlatformConfig } from "./platforms";
 
 export function validateOAuthConfig(): { valid: boolean; missing: string[] } {

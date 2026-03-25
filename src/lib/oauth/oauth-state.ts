@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import type { SocialPlatform } from "@/lib/Schema";
+import type { SocialPlatform } from "@/lib/data/model-types";
 
 export type OAuthStatePayload = {
   platform: SocialPlatform;

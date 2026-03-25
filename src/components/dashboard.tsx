@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { signOut } from "aws-amplify/auth";
-import type { SocialProfile } from "@/lib/dynamodb";
+import type { SocialProfile } from "@/lib/data/model-types";
 import {
   createScheduledPost,
   disconnectSocialAccount,
@@ -92,7 +92,7 @@ const NAV_ITEMS: Array<{ id: NavItem; label: string; icon: ComponentType<{ class
   { id: "profile", label: "Client Profile", icon: CircleUserRound },
 ];
 
-const PLATFORM_OPTIONS: SocialPlatform[] = ["facebook", "instagram", "linkedin", "x", "tiktok", "youtube"];
+const PLATFORM_OPTIONS: SocialPlatform[] = ["facebook"];
 
 const PLATFORM_ICON_CLASSES: Record<SocialPlatform, string> = {
   facebook: "text-[#1877F2]",
@@ -130,7 +130,7 @@ export default function Dashboard({ email, profile, onProfileUpdate }: Dashboard
 
   const [postContent, setPostContent] = useState("");
   const [hashtagsRaw, setHashtagsRaw] = useState("");
-  const [selectedPlatforms, setSelectedPlatforms] = useState<SocialPlatform[]>(["linkedin"]);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<SocialPlatform[]>(["facebook"]);
   const [postMode, setPostMode] = useState<"draft" | "now" | "schedule">("now");
   const [publishAt, setPublishAt] = useState("");
   const [timezone, setTimezone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -184,7 +184,7 @@ export default function Dashboard({ email, profile, onProfileUpdate }: Dashboard
         getScheduledPosts(),
       ]);
 
-      setAccounts(Array.isArray(accountsData) ? accountsData : []);
+      setAccounts(Array.isArray(accountsData) ? accountsData.filter((account) => account.platform === "facebook") : []);
       setPosts(Array.isArray(postsData) ? postsData : []);
       setScheduledPosts(Array.isArray(scheduledData) ? scheduledData : []);
     } catch (loadError) {
@@ -256,9 +256,8 @@ export default function Dashboard({ email, profile, onProfileUpdate }: Dashboard
   }, [dashboardMetrics.audienceSeries]);
 
   const displayedPlatforms = useMemo(() => {
-    const preferredOrder: SocialPlatform[] = ["facebook", "instagram", "linkedin", "x", "tiktok", "youtube"];
     const connectedPlatformSet = new Set(connectedAccounts.map((account) => account.platform));
-    return preferredOrder.map((platform) => ({
+    return PLATFORM_OPTIONS.map((platform) => ({
       platform,
       isConnected: connectedPlatformSet.has(platform),
     }));

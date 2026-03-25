@@ -1,8 +1,97 @@
 import { NextRequest, NextResponse } from "next/server";
-import { validateRequest } from "@/lib/auth-verify";
-import type { ScheduledPostStatus, SocialPlatform, SocialScheduledPost } from "@/lib/dynamodb";
+import type {
+  ScheduledPostStatus,
+  SocialPlatform,
+  SocialPost,
+  SocialPublishAttempt,
+  SocialPublishAttemptCreate,
+  SocialScheduledPost,
+} from "@/lib/data/model-types";
+import { getAmplifyDataClient, stripAmplifyModel, throwOnClientErrors } from "@/lib/data/amplify-data";
+import { jsonError, withAuthenticatedDataAuth } from "@/lib/api/with-social-data-auth";
 import { v4 as uuidv4 } from "uuid";
-import { callPlatformApi, getValidPlatformAccessToken } from "@/lib/social";
+import { callPlatformApi, getValidPlatformAccessToken } from "@/lib/oauth";
+import { createSocialAuditLogRecord } from "@/lib/data/social-audit-log";
+
+async function createPostRecord(post: SocialPost): Promise<SocialPost> {
+  const client = getAmplifyDataClient();
+  const { data, errors } = await client.models.SocialPost.create({
+    tenantId: post.tenantId,
+    tenantUserKey: post.tenantUserKey ?? undefined,
+    postId: post.postId,
+    userId: post.userId,
+    content: post.content,
+    likesCount: post.likesCount,
+    commentsCount: post.commentsCount,
+    createdAt: post.createdAt,
+    updatedAt: post.updatedAt,
+  });
+  throwOnClientErrors(errors, "createSocialPost");
+  return stripAmplifyModel(data as SocialPost)!;
+}
+
+async function getScheduledPostsByUserRecords(userId: string, tenantId: string): Promise<SocialScheduledPost[]> {
+  const client = getAmplifyDataClient();
+  const { data, errors } = await client.models.SocialScheduledPost.listSocialScheduledPostByUserId(
+    { userId },
+    { limit: 500 }
+  );
+  throwOnClientErrors(errors, "listSocialScheduledPostByUserId");
+  return (data ?? [])
+    .filter((r): r is NonNullable<typeof r> => r != null && r.tenantId === tenantId)
+    .map((r) => stripAmplifyModel(r as SocialScheduledPost)!);
+}
+
+async function createScheduledPostRecord(post: SocialScheduledPost): Promise<SocialScheduledPost> {
+  const client = getAmplifyDataClient();
+  const externalPostIdsValue =
+    post.externalPostIds == null
+      ? undefined
+      : typeof post.externalPostIds === "string"
+      ? post.externalPostIds
+      : JSON.stringify(post.externalPostIds);
+
+  const { data, errors } = await client.models.SocialScheduledPost.create({
+    tenantId: post.tenantId,
+    scheduledPostId: post.scheduledPostId,
+    userId: post.userId,
+    content: post.content,
+    hashtags: post.hashtags ?? undefined,
+    hashtagsNormalized: post.hashtagsNormalized ?? undefined,
+    mediaAssetIds: post.mediaAssetIds ?? undefined,
+    platforms: post.platforms,
+    status: post.status,
+    timezone: post.timezone ?? undefined,
+    publishAt: post.publishAt ?? undefined,
+    publishedAt: post.publishedAt ?? undefined,
+    errorMessage: post.errorMessage ?? undefined,
+    retryCount: post.retryCount ?? undefined,
+    idempotencyKey: post.idempotencyKey ?? undefined,
+    lastAttemptAt: post.lastAttemptAt ?? undefined,
+    externalPostIds: externalPostIdsValue,
+    createdAt: post.createdAt,
+    updatedAt: post.updatedAt,
+  });
+  throwOnClientErrors(errors, "createSocialScheduledPost");
+  return stripAmplifyModel(data as SocialScheduledPost)!;
+}
+
+async function createPublishAttemptRecord(attempt: SocialPublishAttemptCreate): Promise<SocialPublishAttempt> {
+  const client = getAmplifyDataClient();
+  const { data, errors } = await client.models.SocialPublishAttempt.create({
+    publishAttemptId: attempt.publishAttemptId,
+    tenantId: attempt.tenantId,
+    scheduledPostId: attempt.scheduledPostId,
+    platform: attempt.platform,
+    status: attempt.status,
+    attemptNumber: attempt.attemptNumber,
+    externalPostId: attempt.externalPostId ?? undefined,
+    errorMessage: attempt.errorMessage ?? undefined,
+    createdAt: attempt.createdAt,
+  });
+  throwOnClientErrors(errors, "createSocialPublishAttempt");
+  return stripAmplifyModel(data as SocialPublishAttempt)!;
+}
 
 const ALLOWED_PLATFORMS: SocialPlatform[] = ["facebook", "instagram", "linkedin", "x", "tiktok", "youtube"];
 const ALLOWED_STATUSES: ScheduledPostStatus[] = [
@@ -183,39 +272,25 @@ function normalizeHashtags(value: unknown): string[] | undefined {
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateRequest(req.headers.get("authorization") || "");
+    return await withAuthenticatedDataAuth(req, async (auth) => {
+      const requestedUserId = req.nextUrl.searchParams.get("userId");
+      const userId = requestedUserId || auth.userId;
 
-    if (!auth.valid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+      if (!auth.isAdmin && userId !== auth.userId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
 
-    const { getScheduledPostsByUser } = await import("@/lib/dynamodb");
-
-    const requestedUserId = req.nextUrl.searchParams.get("userId");
-    const userId = requestedUserId || auth.userId;
-
-    if (!auth.isAdmin && userId !== auth.userId) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const scheduledPosts = await getScheduledPostsByUser(userId, auth.tenantId);
-    return NextResponse.json({ scheduledPosts }, { status: 200 });
+      const scheduledPosts = await getScheduledPostsByUserRecords(userId, auth.tenantId);
+      return NextResponse.json({ scheduledPosts }, { status: 200 });
+    });
   } catch (error) {
-    console.error("[API] Get scheduled posts error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return jsonError(error, "Internal server error");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await validateRequest(req.headers.get("authorization") || "");
-
-    if (!auth.valid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { createPost, createScheduledPost, createPublishAttempt, createAuditLog } = await import("@/lib/dynamodb");
-
+    return await withAuthenticatedDataAuth(req, async (auth) => {
     const body = await req.json();
     const { content, hashtags, mediaAssetIds, platforms, publishAt, timezone, status, postNow, idempotencyKey } = body;
 
@@ -275,7 +350,7 @@ export async function POST(req: NextRequest) {
       }, {});
 
       if (successCount > 0) {
-        await createPost({
+        await createPostRecord({
           tenantId: auth.tenantId,
           tenantUserKey: `${auth.tenantId}#${auth.userId}`,
           postId: uuidv4(),
@@ -326,12 +401,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "publishAt is required when status is scheduled" }, { status: 400 });
     }
 
-    const created = await createScheduledPost(scheduledPost);
+    const created = await createScheduledPostRecord(scheduledPost);
 
     if (postNow === true && directPublishResults.length > 0) {
       await Promise.all(
         directPublishResults.map((result) =>
-          createPublishAttempt({
+          createPublishAttemptRecord({
             publishAttemptId: uuidv4(),
             tenantId: auth.tenantId,
             scheduledPostId: created.scheduledPostId,
@@ -346,7 +421,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await createAuditLog({
+    await createSocialAuditLogRecord({
       eventId: uuidv4(),
       tenantId: auth.tenantId,
       actorUserId: auth.userId,
@@ -367,8 +442,8 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
+    });
   } catch (error) {
-    console.error("[API] Create scheduled post error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return jsonError(error, "Internal server error");
   }
 }

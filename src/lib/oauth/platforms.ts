@@ -1,4 +1,4 @@
-import type { SocialPlatform } from "@/lib/Schema";
+import type { SocialPlatform } from "@/lib/data/model-types";
 
 export type OAuthPlatformConfig = {
   platform: SocialPlatform;

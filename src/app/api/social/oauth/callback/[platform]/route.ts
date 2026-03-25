@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
-import type { SocialAccount, SocialPlatform } from "@/lib/Schema";
-import { createSocialAccount, getSocialAccountByPlatform, updateSocialAccount } from "@/lib/dynamodb";
+import { withServerApiKeyDataAuth } from "@/lib/api/with-social-data-auth";
+import type { SocialAccount, SocialPlatform } from "@/lib/data/model-types";
+import {
+  buildAccountSK,
+  buildUserPK,
+  createSocialAccountRecord,
+  getSocialAccountByPlatform,
+  updateSocialAccountRecord,
+} from "@/lib/data/social-account-repository";
 import {
   encryptToken,
   exchangeOAuthCode,
   fetchPlatformProfile,
   SUPPORTED_SOCIAL_PLATFORMS,
   verifyOAuthState,
-} from "@/lib/social";
-import { buildAccountSK, buildUserPK } from "@/lib/dynamodb/accounts";
-import { resolveRedirectUri } from "@/lib/social/oauth-client";
+} from "@/lib/oauth";
+import { resolveRedirectUri } from "@/lib/oauth/oauth-client";
 
 function isSocialPlatform(value: string): value is SocialPlatform {
-  return (SUPPORTED_SOCIAL_PLATFORMS as string[]).includes(value);
+  return value === "facebook" && (SUPPORTED_SOCIAL_PLATFORMS as string[]).includes(value);
 }
 
 function computeExpiry(expiresIn?: number): string | undefined {
@@ -78,37 +84,40 @@ export async function GET(
 
     const profile = await fetchPlatformProfile(platform, token.accessToken);
     const now = new Date().toISOString();
-    const existing = await getSocialAccountByPlatform(state.userId, state.tenantId, platform, profile.platformAccountId);
 
-    const nextAccount: SocialAccount = {
-      PK: buildUserPK(state.userId),
-      SK: buildAccountSK(platform, profile.platformAccountId),
-      tenantId: state.tenantId,
-      accountId: existing?.accountId || uuidv4(),
-      userId: state.userId,
-      platform,
-      platformAccountId: profile.platformAccountId,
-      accountName: profile.accountName,
-      scopes: token.scope ? token.scope.split(/[\s,]+/).filter(Boolean) : existing?.scopes,
-      accessTokenEncrypted: await encryptToken(token.accessToken),
-      refreshTokenEncrypted: token.refreshToken ? await encryptToken(token.refreshToken) : existing?.refreshTokenEncrypted,
-      tokenType: token.tokenType || existing?.tokenType,
-      providerTokenId: token.providerTokenId || existing?.providerTokenId,
-      tokenExpiresAt: computeExpiry(token.expiresIn) || existing?.tokenExpiresAt,
-      refreshTokenExpiresAt: existing?.refreshTokenExpiresAt,
-      tokenStatus: "active",
-      isConnected: true,
-      lastRefreshedAt: now,
-      metadata: profile.metadata || existing?.metadata,
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-    };
+    await withServerApiKeyDataAuth(async () => {
+      const existing = await getSocialAccountByPlatform(state.userId, state.tenantId, platform, profile.platformAccountId);
 
-    if (existing) {
-      await updateSocialAccount(nextAccount);
-    } else {
-      await createSocialAccount(nextAccount);
-    }
+      const nextAccount: SocialAccount = {
+        PK: buildUserPK(state.userId),
+        SK: buildAccountSK(platform, profile.platformAccountId),
+        tenantId: state.tenantId,
+        accountId: existing?.accountId || uuidv4(),
+        userId: state.userId,
+        platform,
+        platformAccountId: profile.platformAccountId,
+        accountName: profile.accountName,
+        scopes: token.scope ? token.scope.split(/[\s,]+/).filter(Boolean) : existing?.scopes,
+        accessTokenEncrypted: await encryptToken(token.accessToken),
+        refreshTokenEncrypted: token.refreshToken ? await encryptToken(token.refreshToken) : existing?.refreshTokenEncrypted,
+        tokenType: token.tokenType || existing?.tokenType,
+        providerTokenId: token.providerTokenId || existing?.providerTokenId,
+        tokenExpiresAt: computeExpiry(token.expiresIn) || existing?.tokenExpiresAt,
+        refreshTokenExpiresAt: existing?.refreshTokenExpiresAt,
+        tokenStatus: "active",
+        isConnected: true,
+        lastRefreshedAt: now,
+        metadata: profile.metadata || existing?.metadata,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+
+      if (existing) {
+        await updateSocialAccountRecord(nextAccount);
+      } else {
+        await createSocialAccountRecord(nextAccount);
+      }
+    });
 
     return redirectWithStatus(req, "success", `${platform} account connected`);
   } catch (error) {

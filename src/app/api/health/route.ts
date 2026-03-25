@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getOAuthSetupStatus } from "@/lib/social/validate-config";
+import { getOAuthSetupStatus } from "@/lib/oauth/validate-config";
 
 export async function GET() {
   const oauthStatus = getOAuthSetupStatus();

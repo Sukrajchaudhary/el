@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { validateRequest } from "@/lib/auth-verify";
-import type { SocialPlatform } from "@/lib/Schema";
+import type { SocialPlatform } from "@/lib/data/model-types";
 import {
   buildAuthorizationUrl,
   generatePKCEChallenge,
   generatePKCEVerifier,
   signOAuthState,
   SUPPORTED_SOCIAL_PLATFORMS,
-} from "@/lib/social";
-import { resolveRedirectUri } from "@/lib/social/oauth-client";
+} from "@/lib/oauth";
+import { resolveRedirectUri } from "@/lib/oauth/oauth-client";
 
 function isSocialPlatform(value: string): value is SocialPlatform {
-  return (SUPPORTED_SOCIAL_PLATFORMS as string[]).includes(value);
+  return value === "facebook" && (SUPPORTED_SOCIAL_PLATFORMS as string[]).includes(value);
 }
 
 export async function GET(

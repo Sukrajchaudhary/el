@@ -1,5 +1,5 @@
-import type { SocialPlatform } from "@/lib/Schema";
-import { getClientCredentials, getOAuthRedirectUri, getPlatformConfig } from "@/lib/social/platforms";
+import type { SocialPlatform } from "@/lib/data/model-types";
+import { getClientCredentials, getOAuthRedirectUri, getPlatformConfig } from "./platforms";
 
 type TokenExchangeResult = {
   accessToken: string;

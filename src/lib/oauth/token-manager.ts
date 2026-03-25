@@ -1,9 +1,69 @@
-import type { SocialAccount, SocialPlatform } from "@/lib/Schema";
-import { getSocialAccountByPlatform, updateSocialAccount } from "@/lib/dynamodb";
-import { decryptToken, encryptToken } from "@/lib/social/token-crypto";
-import { refreshOAuthToken } from "@/lib/social/oauth-client";
+import type { SocialAccount, SocialPlatform } from "@/lib/data/model-types";
+import { getAmplifyDataClient, stripAmplifyModel, throwOnClientErrors } from "@/lib/data/amplify-data";
+import { decryptToken, encryptToken } from "./token-crypto";
+import { refreshOAuthToken } from "./oauth-client";
 
 const REFRESH_WINDOW_SECONDS = 5 * 60;
+
+function buildUserPK(userId: string): string {
+  return `USER#${userId}`;
+}
+
+function mapAccount(item: SocialAccount | null | undefined): SocialAccount {
+  return stripAmplifyModel(item as SocialAccount)!;
+}
+
+async function listAccountsByPk(pk: string): Promise<SocialAccount[]> {
+  const client = getAmplifyDataClient();
+  const { data, errors } = await client.models.SocialAccount.listSocialAccountByPK({ PK: pk }, { limit: 100 });
+  throwOnClientErrors(errors, "listSocialAccountByPK");
+  return (data ?? []).filter((r): r is NonNullable<typeof r> => r != null).map((r) => mapAccount(r as SocialAccount));
+}
+
+async function getSocialAccountByPlatform(
+  userId: string,
+  tenantId: string,
+  platform: SocialPlatform,
+  platformAccountId?: string
+): Promise<SocialAccount | null> {
+  const rows = await listAccountsByPk(buildUserPK(userId));
+  const scoped = rows.filter((a) => a.tenantId === tenantId && a.platform === platform);
+  const match = platformAccountId
+    ? scoped.find((a) => a.platformAccountId === platformAccountId)
+    : scoped.find((a) => a.isConnected === true);
+  return match ?? null;
+}
+
+async function updateSocialAccount(account: SocialAccount): Promise<SocialAccount> {
+  const client = getAmplifyDataClient();
+  const { data, errors } = await client.models.SocialAccount.update({
+    accountId: account.accountId,
+    PK: account.PK,
+    SK: account.SK,
+    tenantId: account.tenantId,
+    userId: account.userId,
+    platform: account.platform,
+    platformAccountId: account.platformAccountId,
+    accountName: account.accountName,
+    accountType: account.accountType ?? undefined,
+    scopes: account.scopes ?? undefined,
+    accessTokenEncrypted: account.accessTokenEncrypted,
+    refreshTokenEncrypted: account.refreshTokenEncrypted ?? undefined,
+    tokenType: account.tokenType ?? undefined,
+    providerTokenId: account.providerTokenId ?? undefined,
+    tokenExpiresAt: account.tokenExpiresAt ?? undefined,
+    refreshTokenExpiresAt: account.refreshTokenExpiresAt ?? undefined,
+    tokenStatus: account.tokenStatus,
+    isConnected: account.isConnected,
+    lastRefreshedAt: account.lastRefreshedAt ?? undefined,
+    disconnectedAt: account.disconnectedAt ?? undefined,
+    metadata: account.metadata ?? undefined,
+    createdAt: account.createdAt,
+    updatedAt: account.updatedAt,
+  });
+  throwOnClientErrors(errors, "updateSocialAccount");
+  return mapAccount(data as SocialAccount);
+}
 
 function isExpiringSoon(isoTimestamp?: string): boolean {
   if (!isoTimestamp) {
@@ -41,7 +101,7 @@ export async function getValidPlatformAccessToken(params: {
     throw new Error(`${platform} account requires re-authentication`);
   }
 
-  if (isExpiringSoon(account.tokenExpiresAt)) {
+  if (isExpiringSoon(account.tokenExpiresAt == null ? undefined : account.tokenExpiresAt)) {
     const refreshed = await refreshAccountToken(account).catch(async () => {
       const updated: SocialAccount = {
         ...account,
